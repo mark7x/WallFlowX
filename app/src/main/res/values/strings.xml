@@ -494,6 +494,12 @@ Auto wallpaper will almost never run at this time. It is dependent on many facto
     <string name="offline_tab">Offline</string>
     <string name="offline_tab_summary">%1$d saved, %2$s</string>
     <string name="offline_tab_empty">No offline copies yet. Download favorites from Settings, then Account, then Offline favorites.</string>
+    <string name="notif_star_down">★ −1</string>
+    <string name="notif_star_up">★ +1</string>
+    <string name="notif_rated">Rating: %1$s</string>
+    <string name="notif_unrated">Not rated yet</string>
+    <string name="notif_removed_from_favorites">Removed from favorites</string>
+    <string name="notif_not_in_favorites">Not in favorites</string>
     <string name="manage_wallpaper">Manage wallpaper</string>
     <string name="manage_hint">Tap ⋮ on a wallpaper, or a recent one, to rate or remove it.</string>
     <string name="remove_offline_copy">Remove offline copy</string>

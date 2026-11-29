@@ -927,13 +927,17 @@ class AutoWallpaperWorker @AssistedInject constructor(
         }
     }
 
-    private fun showSuccessNotification(
+    private suspend fun showSuccessNotification(
         wallpaper: Wallpaper,
         uri: Uri,
         silent: Boolean = false,
         targets: Set<WallpaperTarget>,
     ) {
         if (!context.checkNotificationPermission() || targets.isEmpty()) return
+        val notificationStars = runCatching {
+            val (src, sid) = wallpaperRatingStore.originalOf(wallpaper.source, wallpaper.id)
+            wallpaperRatingStore.allRatings()[ratingKey(src, sid)] ?: 0
+        }.getOrDefault(0)
         val (bitmap, _) = decodeSampledBitmapFromUri(context, uri) ?: return
         val title = context.getString(
             when {
@@ -969,6 +973,17 @@ class AutoWallpaperWorker @AssistedInject constructor(
                 ),
             )
             setAutoCancel(true)
+            // Rate or remove the new wallpaper right from the notification.
+            setContentText(
+                com.ammar.wallflow.receivers.WallpaperActionReceiver.starsText(context, notificationStars),
+            )
+            com.ammar.wallflow.receivers.WallpaperActionReceiver.addTo(
+                this,
+                context,
+                wallpaper.source,
+                wallpaper.id,
+                notificationId,
+            )
         }.build()
         context.notificationManager.notify(
             notificationId,

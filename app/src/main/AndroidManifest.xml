@@ -148,5 +148,9 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".receivers.WallpaperActionReceiver"
+            android:exported="false" />
+
     </application>
 </manifest>

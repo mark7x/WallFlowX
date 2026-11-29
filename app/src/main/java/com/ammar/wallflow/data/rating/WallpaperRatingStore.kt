@@ -113,6 +113,24 @@ class WallpaperRatingStore @Inject constructor(
         pruneIfNeeded(source, id)
     }
 
+    /**
+     * Removes a wallpaper from favorites and deletes its offline copy. An offline copy maps back
+     * to the favorite it came from. Returns true when a favorite or a copy was removed.
+     */
+    suspend fun removeFromFavorites(source: Source, id: String): Boolean {
+        val (src, sid) = withContext(Dispatchers.IO) { originalOf(source, id) }
+        val wasFavorite = favoritesRepository.isFavorite(sourceId = sid, source = src)
+        favoritesRepository.removeFavorite(sourceId = sid, source = src)
+        val removedCopy = withContext(Dispatchers.IO) {
+            val byOriginal = offlineFavoritesStore.removeByOriginal(context, src, sid)
+            val direct = offlineFavoritesStore.files(context)
+                .firstOrNull { android.net.Uri.fromFile(it).toString().let { u -> u == id || u == sid } }
+                ?.let { offlineFavoritesStore.deleteCopy(it); true } ?: false
+            byOriginal || direct
+        }
+        return wasFavorite || removedCopy
+    }
+
     /** Removes one wallpaper from the recent list. */
     suspend fun removeRecent(source: Source, id: String) {
         update { data -> data.copy(recent = data.recent.filterNot { it.source == source.name && it.id == id }) }
