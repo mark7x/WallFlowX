@@ -508,7 +508,11 @@ Auto wallpaper will almost never run at this time. It is dependent on many facto
     <string name="offline_delay_label">Pause between downloads: %1$.1f s</string>
     <string name="offline_delay_desc">Wallhaven can block fast bursts of downloads. Raise the pause if downloads start failing.</string>
     <string name="rate_wallpaper">Rate this wallpaper</string>
-    <string name="rating_help">5 stars are never removed. Other ratings are removed from favorites and offline after the sets chosen in the Offline tab.</string>
+    <string name="rating_help">More stars, more often: a 5★ wallpaper is picked five times as often as a 1★ or unrated one. 5★ is never removed; lower ratings are removed from favorites after being set the number of times chosen in Settings.</string>
+    <string name="chance_line">Chance when Favorites is picked: %1$s</string>
+    <string name="chance_none">Not picked while you have offline copies (only offline copies are used then).</string>
+    <string name="chance_note">The number on each wallpaper is its chance of being picked when auto wallpaper uses Favorites. If you turned on more sources, they take turns.</string>
+    <string name="manage_position">%1$d of %2$d, swipe to move</string>
     <string name="remove_after_label">%1$d★ removed after sets</string>
     <string name="recent_title">Recent, last 10 set</string>
     <string name="ratings">Ratings and recent</string>

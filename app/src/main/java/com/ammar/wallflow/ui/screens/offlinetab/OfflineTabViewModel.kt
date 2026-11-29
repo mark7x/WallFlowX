@@ -43,6 +43,11 @@ data class OfflineTabState(
     val done: Int = 0,
     val total: Int = 0,
     val message: String? = null,
+    /**
+     * Chance (0 to 1) that auto wallpaper picks each wallpaper when it uses Favorites, keyed by
+     * rating key. Offline copies are picked first, each weighted by its stars (unrated counts as 1).
+     */
+    val chances: Map<String, Double> = emptyMap(),
 )
 
 @HiltViewModel
@@ -64,8 +69,7 @@ class OfflineTabViewModel @Inject constructor(
             val built = withContext(Dispatchers.IO) {
                 val files = offlineFavoritesStore.files(context)
                 val ratings = ratingStore.allRatings()
-                OfflineTabState(
-                    items = files.map { file ->
+                val items = files.map { file ->
                         val wallpaper = file.toOfflineLocalWallpaper()
                         val original = offlineFavoritesStore.originalOf(file)
                         val source = original?.first ?: Source.LOCAL
@@ -76,7 +80,21 @@ class OfflineTabViewModel @Inject constructor(
                             originalId = id,
                             stars = ratings[ratingKey(source, id)] ?: 0,
                         )
-                    },
+                    }
+                // Same weights as the auto wallpaper worker: stars 1 to 5, unrated counts as 1.
+                val total = items.sumOf { it.stars.coerceIn(1, 5) }.toDouble()
+                val chances = mutableMapOf<String, Double>()
+                if (total > 0) {
+                    items.forEach { item ->
+                        val chance = item.stars.coerceIn(1, 5) / total
+                        val key = ratingKey(item.source, item.originalId)
+                        chances[key] = (chances[key] ?: 0.0) + chance
+                        chances[ratingKey(Source.LOCAL, item.wallpaper.id)] = chances[key] ?: chance
+                    }
+                }
+                OfflineTabState(
+                    items = items,
+                    chances = chances,
                     recent = ratingStore.recent(),
                     ratings = ratings,
                     limits = ratingStore.limits(),

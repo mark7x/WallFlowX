@@ -77,6 +77,36 @@ private data class RatingTarget(
     val preview: Any? = null,
 )
 
+/** Which list the manage dialog swipes through, and where it opened. */
+private data class ManageSession(val recent: Boolean, val start: Int)
+
+private fun chanceText(chance: Double?): String? =
+    chance?.let { String.format(java.util.Locale.US, if (it < 0.001) "%.2f%%" else "%.1f%%", it * 100) }
+
+/** The targets the manage dialog pages through, built from the current state so they stay up to date. */
+private fun manageTargets(state: OfflineTabState, recent: Boolean): List<RatingTarget> =
+    if (!recent) {
+        state.items.map { item ->
+            RatingTarget(item.source, item.originalId, item.stars, item, preview = item.wallpaper.data)
+        }
+    } else {
+        state.recent.mapNotNull { entry ->
+            val source = Source.values().firstOrNull { it.name == entry.source } ?: return@mapNotNull null
+            val key = ratingKey(source, entry.id)
+            val copy = state.items.firstOrNull {
+                ratingKey(it.source, it.originalId) == key || it.wallpaper.id == entry.id
+            }
+            RatingTarget(
+                source = source,
+                id = entry.id,
+                stars = state.ratings[key] ?: copy?.stars ?: 0,
+                item = copy,
+                inRecent = true,
+                preview = entry.preview ?: copy?.wallpaper?.data,
+            )
+        }
+    }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Destination<OfflineTabNavGraph>(
     start = true,
@@ -100,7 +130,7 @@ fun OfflineTabScreen(
     )
     var pendingDelete by remember { mutableStateOf<OfflineItem?>(null) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
-    var rating by remember { mutableStateOf<RatingTarget?>(null) }
+    var session by remember { mutableStateOf<ManageSession?>(null) }
     var pendingUnfavorite by remember { mutableStateOf<RatingTarget?>(null) }
 
     LaunchedEffect(Unit) {
@@ -152,6 +182,11 @@ fun OfflineTabScreen(
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(bottom = 4.dp),
                     )
+                    Text(
+                        text = stringResource(R.string.chance_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
                     Button(
                         onClick = viewModel::downloadFavorites,
                         enabled = !state.running,
@@ -195,6 +230,7 @@ fun OfflineTabScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             items(state.recent, key = { it.source + ":" + it.id }) { entry ->
+                                val recentIndex = state.recent.indexOf(entry)
                                 val source = Source.values().firstOrNull { it.name == entry.source }
                                 if (source != null) {
                                     val stars = state.ratings[ratingKey(source, entry.id)] ?: 0
@@ -203,10 +239,7 @@ fun OfflineTabScreen(
                                             .size(84.dp)
                                             .clip(RoundedCornerShape(8.dp))
                                             .clickable {
-                                                rating = RatingTarget(
-                                                    source, entry.id, stars, item = null,
-                                                    inRecent = true, preview = entry.preview,
-                                                )
+                                                session = ManageSession(recent = true, start = recentIndex)
                                             },
                                     ) {
                                         AsyncImage(
@@ -246,6 +279,7 @@ fun OfflineTabScreen(
                 }
             } else {
                 items(state.items, key = { it.wallpaper.id }) { item ->
+                    val itemIndex = state.items.indexOf(item)
                     Box(
                         modifier = Modifier
                             .aspectRatio(1f)
@@ -259,12 +293,7 @@ fun OfflineTabScreen(
                                         ).route,
                                     )
                                 },
-                                onLongClick = {
-                                    rating = RatingTarget(
-                                        item.source, item.originalId, item.stars, item,
-                                        preview = item.wallpaper.data,
-                                    )
-                                },
+                                onLongClick = { session = ManageSession(recent = false, start = itemIndex) },
                             ),
                     ) {
                         AsyncImage(
@@ -281,12 +310,7 @@ fun OfflineTabScreen(
                                 .align(Alignment.TopEnd)
                                 .padding(4.dp)
                                 .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                                .clickable {
-                                    rating = RatingTarget(
-                                        item.source, item.originalId, item.stars, item,
-                                        preview = item.wallpaper.data,
-                                    )
-                                }
+                                .clickable { session = ManageSession(recent = false, start = itemIndex) }
                                 .padding(horizontal = 10.dp, vertical = 2.dp),
                         )
                         StarBadge(
@@ -295,69 +319,111 @@ fun OfflineTabScreen(
                                 .align(Alignment.BottomStart)
                                 .padding(4.dp),
                         )
+                        chanceText(state.chances[ratingKey(item.source, item.originalId)])?.let { chance ->
+                            Text(
+                                text = chance,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(4.dp)
+                                    .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                            )
+                        }
                     }
                 }
             }
         }
     }
 
-    rating?.let { target ->
+    session?.let { open ->
+        val targets = manageTargets(state, open.recent)
+        if (targets.isEmpty()) {
+            session = null
+            return@let
+        }
+        val pagerState = androidx.compose.foundation.pager.rememberPagerState(
+            initialPage = open.start.coerceIn(0, targets.size - 1),
+            pageCount = { targets.size },
+        )
         AlertDialog(
-            onDismissRequest = { rating = null },
-            title = { Text(text = stringResource(R.string.manage_wallpaper)) },
-            text = {
+            onDismissRequest = { session = null },
+            title = {
                 Column {
-                    target.preview?.let { preview ->
-                        AsyncImage(
-                            model = preview,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                                .clip(RoundedCornerShape(8.dp)),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                    ) {
-                        (1..5).forEach { stars ->
-                            TextButton(onClick = {
-                                viewModel.rate(target.source, target.id, stars)
-                                rating = null
-                            }) {
-                                Text(
-                                    text = if (stars <= target.stars) "★" else "☆",
-                                    style = MaterialTheme.typography.headlineMedium,
-                                )
-                            }
-                        }
-                    }
+                    Text(text = stringResource(R.string.manage_wallpaper))
                     Text(
-                        text = stringResource(R.string.rating_help),
+                        text = stringResource(R.string.manage_position, pagerState.currentPage + 1, targets.size),
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    target.item?.let { item ->
-                        TextButton(onClick = {
-                            pendingDelete = item
-                            rating = null
-                        }) { Text(text = stringResource(R.string.remove_offline_copy)) }
-                    }
-                    TextButton(onClick = {
-                        pendingUnfavorite = target
-                        rating = null
-                    }) { Text(text = stringResource(R.string.remove_from_favorites)) }
-                    if (target.inRecent) {
-                        TextButton(onClick = {
-                            viewModel.removeFromRecent(target.source, target.id)
-                            rating = null
-                        }) { Text(text = stringResource(R.string.remove_from_recent)) }
+                }
+            },
+            text = {
+                androidx.compose.foundation.pager.HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                ) { page ->
+                    val target = targets.getOrNull(page) ?: return@HorizontalPager
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        target.preview?.let { preview ->
+                            AsyncImage(
+                                model = preview,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                        ) {
+                            (1..5).forEach { stars ->
+                                TextButton(onClick = { viewModel.rate(target.source, target.id, stars) }) {
+                                    Text(
+                                        text = if (stars <= target.stars) "★" else "☆",
+                                        style = MaterialTheme.typography.headlineMedium,
+                                    )
+                                }
+                            }
+                        }
+                        val chance = chanceText(
+                            state.chances[ratingKey(target.source, target.id)]
+                                ?: target.item?.let { state.chances[ratingKey(it.source, it.originalId)] },
+                        )
+                        Text(
+                            text = if (chance != null) {
+                                stringResource(R.string.chance_line, chance)
+                            } else {
+                                stringResource(R.string.chance_none)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            text = stringResource(R.string.rating_help),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        target.item?.let { item ->
+                            TextButton(onClick = { pendingDelete = item }) {
+                                Text(text = stringResource(R.string.remove_offline_copy))
+                            }
+                        }
+                        TextButton(onClick = { pendingUnfavorite = target }) {
+                            Text(text = stringResource(R.string.remove_from_favorites))
+                        }
+                        if (target.inRecent) {
+                            TextButton(onClick = { viewModel.removeFromRecent(target.source, target.id) }) {
+                                Text(text = stringResource(R.string.remove_from_recent))
+                            }
+                        }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { rating = null }) { Text(text = stringResource(R.string.close)) }
+                TextButton(onClick = { session = null }) { Text(text = stringResource(R.string.close)) }
             },
         )
     }
