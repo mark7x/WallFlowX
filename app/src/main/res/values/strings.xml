@@ -500,7 +500,6 @@ Auto wallpaper will almost never run at this time. It is dependent on many facto
     <string name="remove_from_favorites">Remove from favorites</string>
     <string name="remove_from_recent">Remove from recent</string>
     <string name="remove_from_favorites_text">The favorite is removed, and its offline copy is deleted from this phone.</string>
-    <string name="close">Close</string>
     <string name="offline_tab_delete_title">Delete offline copy?</string>
     <string name="offline_tab_delete_text">The file is removed from this phone. Your favorite stays in Collections.</string>
     <string name="offline_tab_delete_all_text">Remove every offline copy from this phone. Your favorites stay in Collections.</string>
