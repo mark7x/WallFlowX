@@ -60,7 +60,6 @@ import com.ammar.wallflow.destinations.WallpaperScreenDestination
 import com.ammar.wallflow.model.Source
 import com.ammar.wallflow.navigation.AppNavGraphs.OfflineTabNavGraph
 import com.ammar.wallflow.ui.common.LocalSystemController
-import com.ammar.wallflow.ui.common.RatingDialog
 import com.ammar.wallflow.ui.common.bottomWindowInsets
 import com.ammar.wallflow.ui.common.bottombar.LocalBottomBarController
 import com.ammar.wallflow.ui.common.topWindowInsets
@@ -68,12 +67,14 @@ import com.ammar.wallflow.ui.screens.main.RootNavControllerWrapper
 import com.ammar.wallflow.utils.getStartBottomPadding
 import com.ramcosta.composedestinations.annotation.Destination
 
-/** What the rating dialog is for: a grid item (may also be removed) or a recent entry. */
+/** What the manage dialog is for: an offline grid item, a recent entry, or both. */
 private data class RatingTarget(
     val source: Source,
     val id: String,
     val stars: Int,
     val item: OfflineItem?,
+    val inRecent: Boolean = false,
+    val preview: Any? = null,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -100,6 +101,7 @@ fun OfflineTabScreen(
     var pendingDelete by remember { mutableStateOf<OfflineItem?>(null) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
     var rating by remember { mutableStateOf<RatingTarget?>(null) }
+    var pendingUnfavorite by remember { mutableStateOf<RatingTarget?>(null) }
 
     LaunchedEffect(Unit) {
         systemController.resetBarsState()
@@ -144,6 +146,11 @@ fun OfflineTabScreen(
                         text = stringResource(R.string.offline_settings_note),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(vertical = 4.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.manage_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(bottom = 4.dp),
                     )
                     Button(
                         onClick = viewModel::downloadFavorites,
@@ -196,7 +203,10 @@ fun OfflineTabScreen(
                                             .size(84.dp)
                                             .clip(RoundedCornerShape(8.dp))
                                             .clickable {
-                                                rating = RatingTarget(source, entry.id, stars, item = null)
+                                                rating = RatingTarget(
+                                                    source, entry.id, stars, item = null,
+                                                    inRecent = true, preview = entry.preview,
+                                                )
                                             },
                                     ) {
                                         AsyncImage(
@@ -250,7 +260,10 @@ fun OfflineTabScreen(
                                     )
                                 },
                                 onLongClick = {
-                                    rating = RatingTarget(item.source, item.originalId, item.stars, item)
+                                    rating = RatingTarget(
+                                        item.source, item.originalId, item.stars, item,
+                                        preview = item.wallpaper.data,
+                                    )
                                 },
                             ),
                     ) {
@@ -259,6 +272,22 @@ fun OfflineTabScreen(
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
+                        )
+                        Text(
+                            text = "⋮",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                .clickable {
+                                    rating = RatingTarget(
+                                        item.source, item.originalId, item.stars, item,
+                                        preview = item.wallpaper.data,
+                                    )
+                                }
+                                .padding(horizontal = 10.dp, vertical = 2.dp),
                         )
                         StarBadge(
                             stars = item.stars,
@@ -273,11 +302,80 @@ fun OfflineTabScreen(
     }
 
     rating?.let { target ->
-        RatingDialog(
-            current = target.stars,
-            onRate = { stars -> viewModel.rate(target.source, target.id, stars) },
-            onDismiss = { rating = null },
-            onDelete = target.item?.let { item -> { pendingDelete = item } },
+        AlertDialog(
+            onDismissRequest = { rating = null },
+            title = { Text(text = stringResource(R.string.manage_wallpaper)) },
+            text = {
+                Column {
+                    target.preview?.let { preview ->
+                        AsyncImage(
+                            model = preview,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(8.dp)),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        (1..5).forEach { stars ->
+                            TextButton(onClick = {
+                                viewModel.rate(target.source, target.id, stars)
+                                rating = null
+                            }) {
+                                Text(
+                                    text = if (stars <= target.stars) "★" else "☆",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.rating_help),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    target.item?.let { item ->
+                        TextButton(onClick = {
+                            pendingDelete = item
+                            rating = null
+                        }) { Text(text = stringResource(R.string.remove_offline_copy)) }
+                    }
+                    TextButton(onClick = {
+                        pendingUnfavorite = target
+                        rating = null
+                    }) { Text(text = stringResource(R.string.remove_from_favorites)) }
+                    if (target.inRecent) {
+                        TextButton(onClick = {
+                            viewModel.removeFromRecent(target.source, target.id)
+                            rating = null
+                        }) { Text(text = stringResource(R.string.remove_from_recent)) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { rating = null }) { Text(text = stringResource(R.string.close)) }
+            },
+        )
+    }
+
+    pendingUnfavorite?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingUnfavorite = null },
+            title = { Text(text = stringResource(R.string.remove_from_favorites)) },
+            text = { Text(text = stringResource(R.string.remove_from_favorites_text)) },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.removeFromFavorites(target.source, target.id)
+                    pendingUnfavorite = null
+                }) { Text(text = stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingUnfavorite = null }) { Text(text = stringResource(R.string.cancel)) }
+            },
         )
     }
 

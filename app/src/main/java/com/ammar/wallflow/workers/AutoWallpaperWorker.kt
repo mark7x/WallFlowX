@@ -49,6 +49,7 @@ import com.ammar.wallflow.data.preferences.AutoWallpaperPreferences
 import com.ammar.wallflow.data.repository.AppPreferencesRepository
 import com.ammar.wallflow.data.repository.AutoWallpaperHistoryRepository
 import com.ammar.wallflow.data.offline.OfflineFavoritesStore
+import com.ammar.wallflow.data.offline.toOfflineLocalWallpaper
 import com.ammar.wallflow.data.repository.FavoritesRepository
 import com.ammar.wallflow.data.repository.LightDarkRepository
 import com.ammar.wallflow.data.repository.ObjectDetectionModelRepository
@@ -402,11 +403,26 @@ class AutoWallpaperWorker @AssistedInject constructor(
 
         var result = SetWallpaperResult.EMPTY
         var tryNext = true
-        while (tryNext) {
-            val nextWallpaper = getNextWallpaper(
-                sourceChoice = sourceChoice,
-                target = targetForSource,
-            ) ?: return SetWallpaperResult.EMPTY
+        var attempts = 0
+        while (tryNext && attempts < MAX_SET_ATTEMPTS) {
+            attempts++
+            val nextWallpaper = runCatching {
+                getNextWallpaper(sourceChoice = sourceChoice, target = targetForSource)
+            }.onFailure { Log.e(TAG, "setNextWallpaper: $sourceChoice failed", it) }.getOrNull()
+            if (nextWallpaper == null) {
+                // This source has nothing right now (empty, not set up, or offline). Try the others.
+                Log.d(TAG, "setNextWallpaper: $sourceChoice gave no wallpaper, trying the next source")
+                badSourceChoices.add(sourceChoice)
+                sourceChoice = getNextSourceChoice(
+                    target = targetForSource,
+                    sourceChoices = sourceChoices,
+                    lsSourceChoices = lsSourceChoices,
+                    prevHomeSourceChoice = autoWallpaperPreferences.prevHomeSource,
+                    prevLsSourceChoice = autoWallpaperPreferences.prevLockScreenSource,
+                    excluding = badSourceChoices,
+                ) ?: return SetWallpaperResult.EMPTY
+                continue
+            }
             try {
                 result = tryApplyWallpaper(
                     nextWallpaper = nextWallpaper,
@@ -438,8 +454,10 @@ class AutoWallpaperWorker @AssistedInject constructor(
                 }
                 Log.d(TAG, "setNextWallpaper: Trying again?: $tryNext")
             } catch (e: Exception) {
+                // One wallpaper failing (a dead link, a download error) should not stop the change.
                 Log.e(TAG, "setNextWallpaper: ", e)
-                tryNext = false
+                badWallpapers.add(nextWallpaper)
+                tryNext = true
             }
         }
         return result
@@ -816,17 +834,36 @@ class AutoWallpaperWorker @AssistedInject constructor(
      */
     private suspend fun getNextFavoriteWallpaper(): Wallpaper? {
         val stars = wallpaperRatingStore.allRatings()
-        val candidates = favoritesRepository.getAllWallpapers(context)
-            .filter { candidate ->
-                badWallpapers.none { it.id == candidate.id && it.source == candidate.source }
-            }
-        val offline = candidates.filter { candidate ->
+        return favoriteCandidates().weightedRandomOrNull { (wallpaper, key) ->
+            starWeight(stars[key] ?: stars[ratingKey(wallpaper.source, wallpaper.id)])
+        }?.first
+    }
+
+    /**
+     * Favorites to pick from, each with the key its stars are stored under. Favorites with an
+     * offline copy come first, as no download is needed. Offline copies whose favorite can't be
+     * rebuilt (its details are gone) are still used, straight from the phone.
+     */
+    private suspend fun favoriteCandidates(): List<Pair<Wallpaper, String>> {
+        fun usable(w: Wallpaper) = badWallpapers.none { it.id == w.id && it.source == w.source }
+        val favorites = runCatching { favoritesRepository.getAllWallpapers(context) }
+            .getOrDefault(emptyList())
+            .filter(::usable)
+        val withCopy = favorites.filter { candidate ->
             candidate is DownloadableWallpaper &&
                 offlineFavoritesStore.existingFile(context, candidate) != null
         }
-        return (offline.ifEmpty { candidates }).weightedRandomOrNull { candidate ->
-            starWeight(stars[ratingKey(candidate.source, candidate.id)])
+        val known = favorites.map { it.source to it.id }.toSet()
+        val orphanCopies = offlineFavoritesStore.files(context).mapNotNull { file ->
+            val original = offlineFavoritesStore.originalOf(file)
+            if (original != null && original in known) return@mapNotNull null
+            val wallpaper = runCatching { file.toOfflineLocalWallpaper() }.getOrNull() ?: return@mapNotNull null
+            if (!usable(wallpaper)) return@mapNotNull null
+            val key = original?.let { ratingKey(it.first, it.second) } ?: ratingKey(wallpaper.source, wallpaper.id)
+            wallpaper to key
         }
+        val preferred = withCopy.map { it to ratingKey(it.source, it.id) } + orphanCopies
+        return preferred.ifEmpty { favorites.map { it to ratingKey(it.source, it.id) } }
     }
 
     private fun starWeight(stars: Int?): Int = (stars ?: 0).coerceIn(1, MAX_STARS)
@@ -1015,10 +1052,7 @@ class AutoWallpaperWorker @AssistedInject constructor(
         excluding = badWallpapers,
     ) > 0
 
-    private suspend fun favoritesHasMoreWallpapers() =
-        favoritesRepository.getCountExcludingWallpapers(
-            excluding = badWallpapers,
-        ) > 0
+    private suspend fun favoritesHasMoreWallpapers() = favoriteCandidates().isNotEmpty()
 
     private suspend fun localHasMoreWallpapers(
         target: WallpaperTarget,
@@ -1032,6 +1066,7 @@ class AutoWallpaperWorker @AssistedInject constructor(
     ) > 0
 
     companion object {
+        private const val MAX_SET_ATTEMPTS = 15
         const val FAILURE_REASON = "failure_reason"
         const val SUCCESS_NEXT_HOME_WALLPAPER_ID = "success_home_wallpaper_id"
         const val SUCCESS_NEXT_LOCK_WALLPAPER_ID = "success_lock_wallpaper_id"

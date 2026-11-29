@@ -113,28 +113,43 @@ class WallpaperRatingStore @Inject constructor(
         pruneIfNeeded(source, id)
     }
 
+    /** Removes one wallpaper from the recent list. */
+    suspend fun removeRecent(source: Source, id: String) {
+        update { data -> data.copy(recent = data.recent.filterNot { it.source == source.name && it.id == id }) }
+    }
+
+    /** The favorite behind a wallpaper: an offline copy maps back to the favorite it was saved from. */
+    fun originalOf(source: Source, id: String): Pair<Source, String> {
+        if (source == Source.LOCAL) {
+            val path = runCatching { android.net.Uri.parse(id).path }.getOrNull()
+            if (path != null) offlineFavoritesStore.originalOf(File(path))?.let { return it }
+        }
+        return source to id
+    }
+
     /** Call when a wallpaper gets set. Counts the set and keeps the last [RECENT_LIMIT]. */
     suspend fun recordSet(wallpaper: Wallpaper) {
-        val source = wallpaper.source
+        // Offline copies count for the favorite they came from, so ratings and removal follow it.
+        val (source, id) = withContext(Dispatchers.IO) { originalOf(wallpaper.source, wallpaper.id) }
         update { data ->
-            val key = ratingKey(source, wallpaper.id)
+            val key = ratingKey(source, id)
             val entry = data.ratings[key] ?: RatingEntry()
             val set = RecentSet(
                 source = source.name,
-                id = wallpaper.id,
-                preview = wallpaper.thumbData?.toString(),
+                id = id,
+                preview = (wallpaper.thumbData ?: wallpaper.data).toString(),
                 setAt = System.currentTimeMillis(),
             )
             val recent = (
                 listOf(set) +
-                    data.recent.filterNot { it.source == source.name && it.id == wallpaper.id }
+                    data.recent.filterNot { it.source == source.name && it.id == id }
                 ).take(RECENT_LIMIT)
             data.copy(
                 ratings = data.ratings + (key to entry.copy(sets = entry.sets + 1)),
                 recent = recent,
             )
         }
-        pruneIfNeeded(source, wallpaper.id)
+        pruneIfNeeded(source, id)
     }
 
     private suspend fun pruneIfNeeded(source: Source, id: String) {

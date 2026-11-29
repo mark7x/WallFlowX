@@ -96,7 +96,40 @@ class OfflineTabViewModel @Inject constructor(
 
     fun rate(source: Source, id: String, stars: Int) {
         viewModelScope.launch {
-            ratingStore.setStars(source, id, stars)
+            val (src, sid) = withContext(Dispatchers.IO) { ratingStore.originalOf(source, id) }
+            ratingStore.setStars(src, sid, stars)
+            refresh()
+        }
+    }
+
+    /** Removes the favorite and its offline copy. Works for offline copies and recent wallpapers. */
+    fun removeFromFavorites(source: Source, id: String) {
+        viewModelScope.launch {
+            val (src, sid) = withContext(Dispatchers.IO) { ratingStore.originalOf(source, id) }
+            val wasFavorite = favoritesRepository.isFavorite(sourceId = sid, source = src)
+            favoritesRepository.removeFavorite(sourceId = sid, source = src)
+            val removedCopy = withContext(Dispatchers.IO) {
+                val byOriginal = offlineFavoritesStore.removeByOriginal(context, src, sid)
+                // An offline copy saved before copies were linked to their favorite: delete the file itself.
+                val direct = offlineFavoritesStore.files(context)
+                    .firstOrNull { android.net.Uri.fromFile(it).toString() == id || android.net.Uri.fromFile(it).toString() == sid }
+                    ?.let { offlineFavoritesStore.deleteCopy(it); true } ?: false
+                byOriginal || direct
+            }
+            val text = when {
+                wasFavorite && removedCopy -> "Removed from favorites and from this phone"
+                wasFavorite -> "Removed from favorites"
+                removedCopy -> "Offline copy removed"
+                else -> "This wallpaper is not in favorites"
+            }
+            _state.update { it.copy(message = text) }
+            refresh()
+        }
+    }
+
+    fun removeFromRecent(source: Source, id: String) {
+        viewModelScope.launch {
+            ratingStore.removeRecent(source, id)
             refresh()
         }
     }
