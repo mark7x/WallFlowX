@@ -157,6 +157,8 @@ class SiteHiddenBrowser @Inject constructor(
         view.layout(0, 0, VIEW_WIDTH, VIEW_HEIGHT)
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
+        // Always ask the site, never show a stored copy, so new posts appear.
+        view.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
         view.settings.javaScriptCanOpenWindowsAutomatically = false
         view.settings.setSupportMultipleWindows(false)
         val blockedHosts = java.util.Collections.synchronizedSet(mutableSetOf<String>())

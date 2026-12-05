@@ -312,6 +312,8 @@ fun SiteWebScreen(
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    // Always ask the site, never show a stored copy, so new posts appear.
+                    settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
                     // Scripts may not open pop-up windows or tabs on their own (ad popups).
                     settings.javaScriptCanOpenWindowsAutomatically = false
                     settings.setSupportMultipleWindows(false)

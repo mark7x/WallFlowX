@@ -144,6 +144,7 @@ class SiteGrabber @Inject constructor(
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", BOORU_USER_AGENT)
+            .header("Cache-Control", "no-cache")
             .apply { if (cookies.isNotBlank()) header("Cookie", cookies) }
             .build()
         okHttpClient.newCall(request).execute().use { response ->

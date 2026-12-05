@@ -28,6 +28,7 @@ class SiteDetailViewModel @Inject constructor(
     private val store: SiteProfileStore,
     private val grabber: SiteGrabber,
     private val renderedCache: SiteRenderedCache,
+    private val siteFeed: com.ammar.wallflow.sites.SiteFeed,
 ) : ViewModel() {
     private val _profile = MutableStateFlow<SiteProfile?>(null)
     val profile: StateFlow<SiteProfile?> = _profile.asStateFlow()
@@ -59,9 +60,13 @@ class SiteDetailViewModel @Inject constructor(
 
     fun load(id: String) {
         viewModelScope.launch {
-            _profile.value = store.get(id)
-            _state.update { s ->
-                if (s.items.isEmpty()) s.copy(items = renderedCache.get(id)) else s
+            val loaded = store.get(id)
+            _profile.value = loaded
+            // Start with the site's newest posts, not what was saved earlier.
+            if (loaded != null && loaded.canBrowse && _state.value.items.isEmpty()) {
+                query = ""
+                page = 1
+                fetch(replace = true)
             }
         }
     }
@@ -90,13 +95,19 @@ class SiteDetailViewModel @Inject constructor(
         job?.cancel()
         job = viewModelScope.launch {
             _state.update { it.copy(loading = true, error = null) }
-            val result = grabber.search(current, query, page)
+            // Same as the home feed: a fresh first page, then more by clicking Next or reading page links.
+            val result = if (replace) {
+                siteFeed.refresh(current, query)
+            } else {
+                siteFeed.loadMore(current, query, page)
+                Result.success(siteFeed.saved(current.id, query))
+            }
             _state.update { s ->
                 result.fold(
                     onSuccess = { items ->
                         s.copy(
                             loading = false,
-                            items = if (replace) items else s.items + items,
+                            items = items,
                             suggestions = emptyList(),
                         )
                     },

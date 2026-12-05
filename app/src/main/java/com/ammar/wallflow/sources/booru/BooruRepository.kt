@@ -2,6 +2,7 @@ package com.ammar.wallflow.sources.booru
 
 import com.ammar.wallflow.sites.SiteGrabber
 import com.ammar.wallflow.sites.SiteProfileStore
+import com.ammar.wallflow.sites.SiteFeed
 import com.ammar.wallflow.sites.SiteHiddenBrowser
 import com.ammar.wallflow.sites.SiteLog
 import com.ammar.wallflow.sites.SiteRenderedCache
@@ -27,12 +28,13 @@ class BooruRepository @Inject constructor(
     private val siteRenderedCache: SiteRenderedCache,
     private val siteLog: SiteLog,
     private val siteHiddenBrowser: SiteHiddenBrowser,
+    private val siteFeed: SiteFeed,
 ) {
     fun wallpapersPager(search: BooruSearch): Flow<PagingData<Wallpaper>> = Pager(
         config = PagingConfig(pageSize = PAGE_SIZE, enablePlaceholders = false),
         pagingSourceFactory = {
             BooruPagingSource(
-                booruPostsClient, siteProfileStore, siteGrabber, siteRenderedCache, siteLog, siteHiddenBrowser, search,
+                booruPostsClient, siteProfileStore, siteGrabber, siteRenderedCache, siteLog, siteHiddenBrowser, siteFeed, search,
             )
         },
     ).flow
@@ -49,6 +51,7 @@ private class BooruPagingSource(
     private val siteRenderedCache: SiteRenderedCache,
     private val siteLog: SiteLog,
     private val siteHiddenBrowser: SiteHiddenBrowser,
+    private val siteFeed: SiteFeed,
     private val search: BooruSearch,
 ) : PagingSource<Int, Wallpaper>() {
     // Ids already shown in this list. A post can come back on a later page when new posts
@@ -96,41 +99,23 @@ private class BooruPagingSource(
                 ),
             )
         }
-        // The plain listing keeps what the learning page scanned. Each search keeps its own posts,
-        // and starts fresh every time it is run.
-        val key = siteCacheKey(siteId, query)
-        if (query.isNotEmpty() && page == 1) {
-            siteRenderedCache.clear(key)
-            siteHiddenBrowser.close("new search '$query'")
+        // Page 1 (opening the feed, pull to refresh, a new search) always reads the site fresh,
+        // so the newest posts come first. Later pages continue from that same page.
+        if (page == 1) {
+            val fresh = siteFeed.refresh(profile, query)
+            if (fresh.isFailure) {
+                return LoadResult.Error(fresh.exceptionOrNull() ?: IllegalStateException("Site search failed."))
+            }
         }
         val needed = page * SITE_PAGE_SIZE
-        var saved = siteRenderedCache.get(key)
-        val canClick = profile.hiddenLoadMore && profile.nextPageSelector != null && profile.itemSelector != null
-        if (page == 1 && saved.isEmpty()) {
-            val first = siteGrabber.search(profile, query, 1)
-            val items = first.getOrNull().orEmpty()
-            siteLog.log(
-                "feed",
-                "${profile.name}: first page over HTTP gave ${items.size} posts" +
-                    (first.exceptionOrNull()?.let { ", error: ${it.message}" } ?: ""),
-            )
-            if (items.isNotEmpty()) {
-                siteRenderedCache.add(key, items)
-            } else if (profile.hiddenLoadMore && profile.itemSelector != null) {
-                // Sites that draw their list with JavaScript: read the first page in the hidden browser.
-                siteHiddenBrowser.loadNextPage(profile, query, key, click = false)
-            }
-            saved = siteRenderedCache.get(key)
-            if (saved.isEmpty() && first.isFailure) {
-                return LoadResult.Error(first.exceptionOrNull() ?: IllegalStateException("Site search failed."))
-            }
-        }
+        var saved = siteFeed.saved(siteId, query)
+        val canMore = siteFeed.canLoadMore(profile)
         var attempts = 0
-        while (canClick && saved.size < needed && attempts < MAX_HIDDEN_ATTEMPTS) {
+        while (canMore && saved.size < needed && attempts < MAX_HIDDEN_ATTEMPTS) {
             attempts++
-            siteLog.log("feed", "${profile.name}: page $page needs $needed posts, ${saved.size} saved, hidden load #$attempts")
-            val added = siteHiddenBrowser.loadNextPage(profile, query, key)
-            saved = siteRenderedCache.get(key)
+            siteLog.log("feed", "${profile.name}: page $page needs $needed posts, ${saved.size} saved, loading more #$attempts")
+            val added = siteFeed.loadMore(profile, query, page)
+            saved = siteFeed.saved(siteId, query)
             if (added <= 0) break
         }
         val offset = (page - 1) * SITE_PAGE_SIZE
@@ -138,7 +123,7 @@ private class BooruPagingSource(
             siteLog.log(
                 "feed",
                 "${profile.name}: page $page stopping, ${saved.size} saved posts and " +
-                    if (canClick) "the hidden browser added none (see [hidden] lines)" else "no way to load more",
+                    if (canMore) "nothing new was found (see [hidden] lines)" else "no way to load more",
             )
             return LoadResult.Page(data = emptyList(), prevKey = if (page > 1) page - 1 else null, nextKey = null)
         }
@@ -149,7 +134,7 @@ private class BooruPagingSource(
             val thumb = item.thumbUrl ?: return@mapNotNull null
             siteWallpaper(siteId, postUrl, null, thumb)
         }.filter { it.purity in allowed }.filter { seenIds.add(it.id) }
-        val more = canClick || saved.size > offset + SITE_PAGE_SIZE
+        val more = canMore || saved.size > offset + SITE_PAGE_SIZE
         siteLog.log(
             "feed",
             "${profile.name}: page $page served ${wallpapers.size} of ${pageItems.size} saved posts" +
@@ -168,7 +153,3 @@ private class BooruPagingSource(
 
 private const val SITE_PAGE_SIZE = 30
 private const val MAX_HIDDEN_ATTEMPTS = 3
-
-/** Saved posts of the plain listing use the site id; each search gets its own key. */
-private fun siteCacheKey(siteId: String, query: String): String =
-    if (query.isEmpty()) siteId else "${siteId}_q${query.lowercase().hashCode().toUInt()}"
