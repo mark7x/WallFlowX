@@ -27,6 +27,25 @@ val DEFAULT_LIMITS: Map<Int, Int> = mapOf(1 to 2, 2 to 3, 3 to 5, 4 to 10)
 
 fun ratingKey(source: Source, id: String) = "${source.name}:$id"
 
+/**
+ * When true, auto wallpaper picks only offline copies while any exist. When false (default),
+ * it picks from every favorite, using the offline copy when there is one.
+ */
+fun offlineOnly(context: Context): Boolean =
+    context.getSharedPreferences("auto_wallpaper_extra", Context.MODE_PRIVATE).getBoolean("offline_only", false)
+
+fun setOfflineOnly(context: Context, enabled: Boolean) {
+    context.getSharedPreferences("auto_wallpaper_extra", Context.MODE_PRIVATE)
+        .edit().putBoolean("offline_only", enabled).apply()
+}
+
+/** How many more sets a wallpaper survives: null when it is never removed (5 stars or unrated). */
+fun setsLeft(entry: RatingEntry?, limits: Map<Int, Int>): Int? {
+    val stars = entry?.stars ?: 0
+    val limit = limits[stars] ?: return null
+    return (limit - (entry?.sets ?: 0)).coerceAtLeast(0)
+}
+
 @Serializable
 data class RatingEntry(val stars: Int = 0, val sets: Int = 0)
 
@@ -80,6 +99,30 @@ class WallpaperRatingStore @Inject constructor(
     suspend fun recent(): List<RecentSet> = locked { it.recent }
 
     suspend fun limits(): Map<Int, Int> = locked { it.limits }
+
+    /** Stars and set counts for every rated or set wallpaper. */
+    suspend fun entries(): Map<String, RatingEntry> = locked { it.ratings }
+
+    /**
+     * Saves the image file of a wallpaper that was just set as its offline copy, and makes it a
+     * favorite, so it can be rated, picked and removed like other offline copies.
+     */
+    suspend fun saveOffline(source: Source, id: String, fileUri: android.net.Uri, fileName: String): Boolean {
+        val saved = withContext(Dispatchers.IO) {
+            runCatching {
+                val target = File(offlineFavoritesStore.directory(context), fileName)
+                if (!(target.exists() && target.length() > 0)) {
+                    context.contentResolver.openInputStream(fileUri)?.use { input ->
+                        target.outputStream().use { input.copyTo(it) }
+                    } ?: return@runCatching false
+                }
+                offlineFavoritesStore.writeSource(target, source, id)
+                target.length() > 0
+            }.getOrDefault(false)
+        }
+        if (saved && source != Source.LOCAL) favoritesRepository.addFavorite(sourceId = id, source = source)
+        return saved
+    }
 
     /** Everything rated, for backups. */
     suspend fun export(): RatingFile = locked { it }

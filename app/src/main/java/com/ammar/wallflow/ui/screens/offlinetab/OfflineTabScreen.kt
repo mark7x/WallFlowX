@@ -80,6 +80,10 @@ private data class RatingTarget(
 /** Which list the manage dialog swipes through, and where it opened. */
 private data class ManageSession(val recent: Boolean, val start: Int)
 
+/** Short label for a tile: "3 left", or ∞ when it is never removed. */
+private fun shortSetsLeft(entry: com.ammar.wallflow.data.rating.RatingEntry?, limits: Map<Int, Int>): String =
+    com.ammar.wallflow.data.rating.setsLeft(entry, limits)?.let { "$it left" } ?: "∞"
+
 private fun chanceText(chance: Double?): String? =
     chance?.let { String.format(java.util.Locale.US, if (it < 0.001) "%.2f%%" else "%.1f%%", it * 100) }
 
@@ -319,6 +323,16 @@ fun OfflineTabScreen(
                                 .align(Alignment.BottomStart)
                                 .padding(4.dp),
                         )
+                        Text(
+                            text = shortSetsLeft(state.entries[ratingKey(item.source, item.originalId)], state.limits),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(4.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
                         chanceText(state.chances[ratingKey(item.source, item.originalId)])?.let { chance ->
                             Text(
                                 text = chance,
@@ -400,6 +414,17 @@ fun OfflineTabScreen(
                             } else {
                                 stringResource(R.string.chance_none)
                             },
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        val (entrySource, entryId) = target.item?.let { it.source to it.originalId }
+                            ?: (target.source to target.id)
+                        Text(
+                            text = com.ammar.wallflow.receivers.WallpaperActionReceiver.setsLeftText(
+                                context,
+                                state.entries[ratingKey(entrySource, entryId)],
+                                state.limits,
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(

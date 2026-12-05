@@ -35,6 +35,20 @@ fun RatingLimitsSetting(modifier: Modifier = Modifier) {
         limits = store.limits()
     }
     Column(modifier = modifier) {
+        var offlineOnlyOn by remember { mutableStateOf(com.ammar.wallflow.data.rating.offlineOnly(context)) }
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = stringResource(R.string.offline_only_title), style = MaterialTheme.typography.bodyMedium)
+                Text(text = stringResource(R.string.offline_only_help), style = MaterialTheme.typography.bodySmall)
+            }
+            androidx.compose.material3.Switch(
+                checked = offlineOnlyOn,
+                onCheckedChange = {
+                    com.ammar.wallflow.data.rating.setOfflineOnly(context, it)
+                    offlineOnlyOn = it
+                },
+            )
+        }
         Text(
             text = stringResource(R.string.rating_limits_title),
             style = MaterialTheme.typography.bodyMedium,

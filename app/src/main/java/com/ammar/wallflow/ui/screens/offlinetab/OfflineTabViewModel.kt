@@ -48,6 +48,10 @@ data class OfflineTabState(
      * rating key. Offline copies are picked first, each weighted by its stars (unrated counts as 1).
      */
     val chances: Map<String, Double> = emptyMap(),
+    /** Stars and set counts, keyed by rating key, for the sets-left line. */
+    val entries: Map<String, com.ammar.wallflow.data.rating.RatingEntry> = emptyMap(),
+    /** How many favorites without an offline copy share the odds (0 when offline copies only). */
+    val onlineInPool: Int = 0,
 )
 
 @HiltViewModel
@@ -81,20 +85,33 @@ class OfflineTabViewModel @Inject constructor(
                             stars = ratings[ratingKey(source, id)] ?: 0,
                         )
                     }
-                // Same weights as the auto wallpaper worker: stars 1 to 5, unrated counts as 1.
-                val total = items.sumOf { it.stars.coerceIn(1, 5) }.toDouble()
+                // Same pool and weights as the auto wallpaper worker: stars 1 to 5, unrated counts as 1.
+                // Offline copies, plus favorites without a copy unless "only offline copies" is on.
+                val copyKeys = items.map { ratingKey(it.source, it.originalId) }.toSet()
+                val online = if (com.ammar.wallflow.data.rating.offlineOnly(context) && items.isNotEmpty()) {
+                    emptyList()
+                } else {
+                    runCatching { favoritesRepository.getAllWallpapers(context) }.getOrDefault(emptyList())
+                        .map { ratingKey(it.source, it.id) }
+                        .filter { it !in copyKeys }
+                        .distinct()
+                }
+                val weights = items.map { ratingKey(it.source, it.originalId) to it.stars.coerceIn(1, 5) } +
+                    online.map { it to (ratings[it] ?: 0).coerceIn(1, 5) }
+                val total = weights.sumOf { it.second }.toDouble()
                 val chances = mutableMapOf<String, Double>()
                 if (total > 0) {
+                    weights.forEach { (key, weight) -> chances[key] = (chances[key] ?: 0.0) + weight / total }
                     items.forEach { item ->
-                        val chance = item.stars.coerceIn(1, 5) / total
-                        val key = ratingKey(item.source, item.originalId)
-                        chances[key] = (chances[key] ?: 0.0) + chance
-                        chances[ratingKey(Source.LOCAL, item.wallpaper.id)] = chances[key] ?: chance
+                        chances[ratingKey(Source.LOCAL, item.wallpaper.id)] =
+                            chances[ratingKey(item.source, item.originalId)] ?: 0.0
                     }
                 }
                 OfflineTabState(
                     items = items,
                     chances = chances,
+                    entries = ratingStore.entries(),
+                    onlineInPool = online.size,
                     recent = ratingStore.recent(),
                     ratings = ratings,
                     limits = ratingStore.limits(),

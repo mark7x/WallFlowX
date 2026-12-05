@@ -863,7 +863,11 @@ class AutoWallpaperWorker @AssistedInject constructor(
             wallpaper to key
         }
         val preferred = withCopy.map { it to ratingKey(it.source, it.id) } + orphanCopies
-        return preferred.ifEmpty { favorites.map { it to ratingKey(it.source, it.id) } }
+        // "Only offline copies" in Settings: stick to the copies while there are any.
+        if (com.ammar.wallflow.data.rating.offlineOnly(context) && preferred.isNotEmpty()) return preferred
+        // Otherwise every favorite can come up; those with a copy still need no download.
+        val withoutCopy = favorites.filter { it !in withCopy }.map { it to ratingKey(it.source, it.id) }
+        return preferred + withoutCopy
     }
 
     private fun starWeight(stars: Int?): Int = (stars ?: 0).coerceIn(1, MAX_STARS)
@@ -934,10 +938,14 @@ class AutoWallpaperWorker @AssistedInject constructor(
         targets: Set<WallpaperTarget>,
     ) {
         if (!context.checkNotificationPermission() || targets.isEmpty()) return
-        val notificationStars = runCatching {
+        val notificationText = runCatching {
             val (src, sid) = wallpaperRatingStore.originalOf(wallpaper.source, wallpaper.id)
-            wallpaperRatingStore.allRatings()[ratingKey(src, sid)] ?: 0
-        }.getOrDefault(0)
+            com.ammar.wallflow.receivers.WallpaperActionReceiver.statusText(
+                context,
+                wallpaperRatingStore.entries()[ratingKey(src, sid)],
+                wallpaperRatingStore.limits(),
+            )
+        }.getOrDefault("")
         val (bitmap, _) = decodeSampledBitmapFromUri(context, uri) ?: return
         val title = context.getString(
             when {
@@ -973,16 +981,20 @@ class AutoWallpaperWorker @AssistedInject constructor(
                 ),
             )
             setAutoCancel(true)
-            // Rate or remove the new wallpaper right from the notification.
-            setContentText(
-                com.ammar.wallflow.receivers.WallpaperActionReceiver.starsText(context, notificationStars),
-            )
+            // Rate, save offline or remove the new wallpaper right from the notification.
+            setContentText(notificationText)
+            // Save offline copies the image file just set; not offered when it is already on the phone.
+            val offlineName = (wallpaper as? DownloadableWallpaper)
+                ?.takeIf { offlineFavoritesStore.existingFile(context, it) == null }
+                ?.let { offlineFavoritesStore.fileName(it) }
             com.ammar.wallflow.receivers.WallpaperActionReceiver.addTo(
                 this,
                 context,
                 wallpaper.source,
                 wallpaper.id,
                 notificationId,
+                fileUri = uri.takeIf { offlineName != null },
+                offlineName = offlineName,
             )
         }.build()
         context.notificationManager.notify(
