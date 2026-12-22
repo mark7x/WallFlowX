@@ -912,6 +912,7 @@ private fun DownloadsSettingsScreen(
         ratingLimits = { RatingLimitsSetting() },
         downloadPause = { OfflineDelaySetting() },
         booruPause = { RequestPacingSetting() },
+        appUpdate = { com.ammar.wallflow.ui.common.AppUpdateSetting() },
     )
 }
 

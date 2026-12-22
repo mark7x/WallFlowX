@@ -39,8 +39,8 @@ android {
         applicationId = "com.ammar.wallflow"
         minSdk = 24
         targetSdk = 35
-        versionCode = 104
-        versionName = "2.6.84"
+        versionCode = 105
+        versionName = "2.6.85"
 
         val abi = getAbi()
         ndk {
@@ -59,12 +59,17 @@ android {
 
     signingConfigs {
         // CI debug builds sign with one fixed key from secrets, so each APK updates the last.
-        if (hasProperty("github") && System.getenv("CI_DEBUG_KEYSTORE") != null) {
+        // Every CI debug build is signed with the same key, so a new APK installs over the old
+        // one and keeps all app data. The key comes from repository secrets; a local copy in ci/
+        // (never committed) also works.
+        val repoDebugKey = rootProject.file("ci/wallflowx-debug.jks")
+        if (hasProperty("github") && (System.getenv("CI_DEBUG_KEYSTORE") != null || repoDebugKey.exists())) {
             create("ciDebug") {
-                storeFile = file(System.getenv("CI_DEBUG_KEYSTORE"))
-                storePassword = System.getenv("CI_DEBUG_KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("CI_DEBUG_KEY_ALIAS") ?: ""
-                keyPassword = System.getenv("CI_DEBUG_KEY_PASSWORD") ?: ""
+                val fromSecrets = System.getenv("CI_DEBUG_KEYSTORE") != null
+                storeFile = if (fromSecrets) file(System.getenv("CI_DEBUG_KEYSTORE")) else repoDebugKey
+                storePassword = if (fromSecrets) System.getenv("CI_DEBUG_KEYSTORE_PASSWORD") ?: "" else "wallflowx-debug"
+                keyAlias = if (fromSecrets) System.getenv("CI_DEBUG_KEY_ALIAS") ?: "" else "wallflowx"
+                keyPassword = if (fromSecrets) System.getenv("CI_DEBUG_KEY_PASSWORD") ?: "" else "wallflowx-debug"
             }
         }
         if (!hasProperty("github") && !hasProperty("fdroid")) {

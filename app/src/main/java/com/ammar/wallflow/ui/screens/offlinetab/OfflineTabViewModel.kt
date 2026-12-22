@@ -85,33 +85,31 @@ class OfflineTabViewModel @Inject constructor(
                             stars = ratings[ratingKey(source, id)] ?: 0,
                         )
                     }
-                // Same pool and weights as the auto wallpaper worker: stars 1 to 5, unrated counts as 1.
-                // Offline copies, plus favorites without a copy unless "only offline copies" is on.
+                // Same pool, sliders and split as the auto wallpaper worker.
                 val copyKeys = items.map { ratingKey(it.source, it.originalId) }.toSet()
-                val online = if (com.ammar.wallflow.data.rating.offlineOnly(context) && items.isNotEmpty()) {
-                    emptyList()
-                } else {
-                    runCatching { favoritesRepository.getAllWallpapers(context) }.getOrDefault(emptyList())
-                        .map { ratingKey(it.source, it.id) }
-                        .filter { it !in copyKeys }
-                        .distinct()
-                }
-                val weights = items.map { ratingKey(it.source, it.originalId) to it.stars.coerceIn(1, 5) } +
-                    online.map { it to (ratings[it] ?: 0).coerceIn(1, 5) }
-                val total = weights.sumOf { it.second }.toDouble()
-                val chances = mutableMapOf<String, Double>()
-                if (total > 0) {
-                    weights.forEach { (key, weight) -> chances[key] = (chances[key] ?: 0.0) + weight / total }
-                    items.forEach { item ->
-                        chances[ratingKey(Source.LOCAL, item.wallpaper.id)] =
-                            chances[ratingKey(item.source, item.originalId)] ?: 0.0
-                    }
+                val online = runCatching { favoritesRepository.getAllWallpapers(context) }
+                    .getOrDefault(emptyList())
+                    .map { ratingKey(it.source, it.id) }
+                    .filter { it !in copyKeys }
+                    .distinct()
+                val share = com.ammar.wallflow.data.rating.PickSettings.offlineShare(context)
+                val pool = items.map {
+                    com.ammar.wallflow.data.rating.PickSettings.Entry(ratingKey(it.source, it.originalId), it.stars, true)
+                } + online.map { com.ammar.wallflow.data.rating.PickSettings.Entry(it, ratings[it], false) }
+                val chances = com.ammar.wallflow.data.rating.PickSettings.chances(
+                    pool,
+                    com.ammar.wallflow.data.rating.PickSettings.weights(context),
+                    share,
+                ).toMutableMap()
+                items.forEach { item ->
+                    chances[ratingKey(Source.LOCAL, item.wallpaper.id)] =
+                        chances[ratingKey(item.source, item.originalId)] ?: 0.0
                 }
                 OfflineTabState(
                     items = items,
                     chances = chances,
                     entries = ratingStore.entries(),
-                    onlineInPool = online.size,
+                    onlineInPool = if (share == 100 && items.isNotEmpty()) 0 else online.size,
                     recent = ratingStore.recent(),
                     ratings = ratings,
                     limits = ratingStore.limits(),
@@ -160,6 +158,91 @@ class OfflineTabViewModel @Inject constructor(
             _state.update { it.copy(message = text) }
             refresh()
         }
+    }
+
+    /**
+     * Copies every offline copy (with the note of which favorite it came from) into a folder the
+     * user picked, for example Download/WallFlowX. Files already there are skipped. Such a folder
+     * survives uninstalling the app.
+     */
+    fun exportTo(tree: android.net.Uri) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = context.contentResolver
+                    val docId = android.provider.DocumentsContract.getTreeDocumentId(tree)
+                    val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+                    val existing = childNames(tree).keys
+                    var copied = 0
+                    offlineFavoritesStore.directory(context).listFiles()
+                        ?.filter { it.isFile && it.name != ".nomedia" && it.name !in existing }
+                        ?.forEach { file ->
+                            val doc = android.provider.DocumentsContract.createDocument(
+                                resolver, parent, "application/octet-stream", file.name,
+                            ) ?: return@forEach
+                            resolver.openOutputStream(doc)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                            copied++
+                        }
+                    "Exported $copied files. ${existing.size} were already in the folder."
+                }.getOrElse { "Export failed: ${it.message}" }
+            }
+            _state.update { it.copy(message = text) }
+        }
+    }
+
+    /** Brings offline copies back from an exported folder and makes them favorites again. */
+    fun importFrom(tree: android.net.Uri) {
+        viewModelScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = context.contentResolver
+                    val dir = offlineFavoritesStore.directory(context)
+                    var copied = 0
+                    childNames(tree).forEach { (name, uri) ->
+                        if (name == ".nomedia") return@forEach
+                        val target = java.io.File(dir, name)
+                        if (target.exists() && target.length() > 0) return@forEach
+                        resolver.openInputStream(uri)?.use { input -> target.outputStream().use { input.copyTo(it) } }
+                        copied++
+                    }
+                    var favorites = 0
+                    offlineFavoritesStore.files(context).forEach { file ->
+                        val (src, sid) = offlineFavoritesStore.originalOf(file) ?: return@forEach
+                        if (src == Source.LOCAL) return@forEach
+                        if (!favoritesRepository.isFavorite(sourceId = sid, source = src)) {
+                            favoritesRepository.addFavorite(sourceId = sid, source = src)
+                            favorites++
+                        }
+                    }
+                    "Imported $copied files, $favorites favorites added back."
+                }.getOrElse { "Import failed: ${it.message}" }
+            }
+            _state.update { it.copy(message = text) }
+            refresh()
+        }
+    }
+
+    /** Name to document address of each file in a picked folder. */
+    private fun childNames(tree: android.net.Uri): Map<String, android.net.Uri> {
+        val docId = android.provider.DocumentsContract.getTreeDocumentId(tree)
+        val children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
+        val result = mutableMapOf<String, android.net.Uri>()
+        context.contentResolver.query(
+            children,
+            arrayOf(
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            ),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(1) ?: continue
+                result[name] = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0))
+            }
+        }
+        return result
     }
 
     fun removeFromRecent(source: Source, id: String) {

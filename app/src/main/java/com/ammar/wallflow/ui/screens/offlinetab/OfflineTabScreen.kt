@@ -126,6 +126,12 @@ fun OfflineTabScreen(
     val systemController = LocalSystemController.current
     val density = LocalDensity.current
     val context = LocalContext.current
+    val exportFolder = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { uri -> uri?.let(viewModel::exportTo) }
+    val importFolder = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
+    ) { uri -> uri?.let(viewModel::importFrom) }
     val bottomPadding = getStartBottomPadding(
         density,
         bottomBarController,
@@ -213,6 +219,20 @@ fun OfflineTabScreen(
                     state.message?.let {
                         Text(text = it, style = MaterialTheme.typography.bodySmall)
                     }
+                    Row {
+                        TextButton(
+                            enabled = !state.running && state.items.isNotEmpty(),
+                            onClick = { exportFolder.launch(null) },
+                        ) { Text(text = stringResource(R.string.offline_export)) }
+                        TextButton(
+                            enabled = !state.running,
+                            onClick = { importFolder.launch(null) },
+                        ) { Text(text = stringResource(R.string.offline_import)) }
+                    }
+                    Text(
+                        text = stringResource(R.string.offline_export_help),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     if (state.items.isNotEmpty()) {
                         TextButton(onClick = { confirmDeleteAll = true }) {
                             Text(text = stringResource(R.string.offline_delete_all))

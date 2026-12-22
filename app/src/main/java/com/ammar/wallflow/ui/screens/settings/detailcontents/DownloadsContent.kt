@@ -39,10 +39,16 @@ internal fun DownloadsContent(
     ratingLimits: @Composable () -> Unit = {},
     downloadPause: @Composable () -> Unit = {},
     booruPause: @Composable () -> Unit = {},
+    appUpdate: @Composable () -> Unit = {},
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
     ) {
+        item {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                appUpdate()
+            }
+        }
         item {
             SettingsDetailListItem(
                 modifier = Modifier.clickable(onClick = onDownloadLocationClick),

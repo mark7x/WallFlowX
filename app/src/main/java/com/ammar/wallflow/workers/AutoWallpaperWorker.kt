@@ -3,6 +3,7 @@ package com.ammar.wallflow.workers
 import com.ammar.wallflow.data.crop.CropMemoryStore
 import com.ammar.wallflow.data.crop.toCropRect
 import com.ammar.wallflow.data.rating.MAX_STARS
+import com.ammar.wallflow.data.rating.PickSettings
 import com.ammar.wallflow.data.rating.ratingKey
 import com.ammar.wallflow.sources.booru.BooruPostsClient
 import com.ammar.wallflow.sources.booru.BooruRepository
@@ -834,17 +835,28 @@ class AutoWallpaperWorker @AssistedInject constructor(
      */
     private suspend fun getNextFavoriteWallpaper(): Wallpaper? {
         val stars = wallpaperRatingStore.allRatings()
-        return favoriteCandidates().weightedRandomOrNull { (wallpaper, key) ->
-            starWeight(stars[key] ?: stars[ratingKey(wallpaper.source, wallpaper.id)])
-        }?.first
+        val weights = PickSettings.weights(context)
+        // The offline vs online slider decides which group this pick comes from, then the star
+        // sliders decide which wallpaper in it.
+        val group = PickSettings.chooseGroup(
+            pool = favoriteCandidates(),
+            isOffline = { it.offline },
+            share = PickSettings.offlineShare(context),
+            roll = kotlin.random.Random.nextInt(100),
+        )
+        return group.weightedRandomOrNull { candidate ->
+            PickSettings.weightOf(weights, stars[candidate.key])
+        }?.wallpaper
     }
+
+    private class Candidate(val wallpaper: Wallpaper, val key: String, val offline: Boolean)
 
     /**
      * Favorites to pick from, each with the key its stars are stored under. Favorites with an
      * offline copy come first, as no download is needed. Offline copies whose favorite can't be
      * rebuilt (its details are gone) are still used, straight from the phone.
      */
-    private suspend fun favoriteCandidates(): List<Pair<Wallpaper, String>> {
+    private suspend fun favoriteCandidates(): List<Candidate> {
         fun usable(w: Wallpaper) = badWallpapers.none { it.id == w.id && it.source == w.source }
         val favorites = runCatching { favoritesRepository.getAllWallpapers(context) }
             .getOrDefault(emptyList())
@@ -860,17 +872,12 @@ class AutoWallpaperWorker @AssistedInject constructor(
             val wallpaper = runCatching { file.toOfflineLocalWallpaper() }.getOrNull() ?: return@mapNotNull null
             if (!usable(wallpaper)) return@mapNotNull null
             val key = original?.let { ratingKey(it.first, it.second) } ?: ratingKey(wallpaper.source, wallpaper.id)
-            wallpaper to key
+            Candidate(wallpaper, key, offline = true)
         }
-        val preferred = withCopy.map { it to ratingKey(it.source, it.id) } + orphanCopies
-        // "Only offline copies" in Settings: stick to the copies while there are any.
-        if (com.ammar.wallflow.data.rating.offlineOnly(context) && preferred.isNotEmpty()) return preferred
-        // Otherwise every favorite can come up; those with a copy still need no download.
-        val withoutCopy = favorites.filter { it !in withCopy }.map { it to ratingKey(it.source, it.id) }
-        return preferred + withoutCopy
+        val offline = withCopy.map { Candidate(it, ratingKey(it.source, it.id), offline = true) } + orphanCopies
+        val online = favorites.filter { it !in withCopy }.map { Candidate(it, ratingKey(it.source, it.id), offline = false) }
+        return offline + online
     }
-
-    private fun starWeight(stars: Int?): Int = (stars ?: 0).coerceIn(1, MAX_STARS)
 
     private suspend fun getNextLocalWallpaper(target: WallpaperTarget): Wallpaper? {
         val uris = when (target) {
@@ -1376,7 +1383,8 @@ class AutoWallpaperWorker @AssistedInject constructor(
 /** Picks one item with probability proportional to [weight]. Weights below 1 count as 1. */
 private fun <T> List<T>.weightedRandomOrNull(weight: (T) -> Int): T? {
     if (isEmpty()) return null
-    val weights = map { weight(it).coerceAtLeast(1) }
+    // A weight of 0 (star slider at 0) means never; if every weight is 0, pick evenly.
+    val weights = map { weight(it).coerceAtLeast(0) }.let { w -> if (w.sum() == 0) w.map { 1 } else w }
     var pick = kotlin.random.Random.nextInt(weights.sum())
     forEachIndexed { index, item ->
         pick -= weights[index]
