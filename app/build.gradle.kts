@@ -39,8 +39,8 @@ android {
         applicationId = "com.ammar.wallflow"
         minSdk = 24
         targetSdk = 35
-        versionCode = 105
-        versionName = "2.6.85"
+        versionCode = 106
+        versionName = "2.6.86"
 
         val abi = getAbi()
         ndk {

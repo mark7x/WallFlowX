@@ -98,6 +98,11 @@ internal fun AutoWallpaperContent(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
     ) {
+        item {
+            com.ammar.wallflow.ui.common.BackgroundRunSetting(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
         val alpha = if (enabled) 1f else DISABLED_ALPHA
         val objectDetectionAlpha = if (enabled && crop) 1f else DISABLED_ALPHA
 

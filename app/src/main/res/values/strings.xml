@@ -535,6 +535,11 @@ Auto wallpaper will almost never run at this time. It is dependent on many facto
     <string name="offline_export">Export to folder</string>
     <string name="offline_import">Import from folder</string>
     <string name="offline_export_help">Export copies your offline wallpapers to a folder you pick (for example a new folder in Download). That folder stays if you uninstall the app; Import brings them back.</string>
+    <string name="background_title">Run in the background</string>
+    <string name="background_ok">Allowed. Android lets auto wallpaper run on time.</string>
+    <string name="background_restricted">Restricted by battery saving. Android may delay or skip wallpaper changes. Allow it below.</string>
+    <string name="background_allow">Allow running in background</string>
+    <string name="background_app_settings">Open app battery settings</string>
     <string name="manage_wallpaper">Manage wallpaper</string>
     <string name="manage_hint">Tap ⋮ on a wallpaper, or a recent one, to rate or remove it.</string>
     <string name="remove_offline_copy">Remove offline copy</string>
